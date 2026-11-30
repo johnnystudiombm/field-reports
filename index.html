@@ -482,7 +482,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
       <span id="logo-slot"></span>
       <span class="div" aria-hidden="true"></span>
       <span class="lbl">Field Reports</span>
-      <span class="ver" title="App version">v2.11</span>
+      <span class="ver" title="App version">v2.12</span>
     </button>
     <span class="spacer"></span>
   </div>
@@ -928,40 +928,54 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
     if (tag === 'U' || tag === 'INS') st.u = true;
     const fw = String(css.fontWeight || '');
     if (fw === 'bold' || fw === 'bolder' || Number(fw) >= 600) st.b = true;
-    if (String(css.fontStyle || '') === 'italic') st.i = true;
-    if (/underline/.test(String(css.textDecoration || '') + ' ' + String(css.textDecorationLine || ''))) st.u = true;
-    let col = normColor(css.color || (tag === 'FONT' ? n.getAttribute('color') : ''));
-    if (col && !isBlackish(col)) st.color = col;
-    const bg = normColor(css.backgroundColor || '');
-    if (bg && !isWhitish(bg)) st.bg = bg;
+    else if (fw === 'normal' || fw === 'lighter' || (Number(fw) > 0 && Number(fw) < 600)) st.b = false;
+    const fs = String(css.fontStyle || '');
+    if (fs === 'italic' || fs === 'oblique') st.i = true; else if (fs === 'normal') st.i = false;
+    const td = String(css.textDecoration || '') + ' ' + String(css.textDecorationLine || '');
+    if (/underline/.test(td)) st.u = true; else if (/\bnone\b/.test(td)) st.u = false;
+    const rawCol = css.color || (tag === 'FONT' ? n.getAttribute('color') : '');
+    const col = normColor(rawCol);
+    if (col) st.color = isBlackish(col) ? '' : col;
+    const rawBg = String(css.backgroundColor || '');
+    if (rawBg && !/^(inherit|initial|unset)$/i.test(rawBg)) { const bg = normColor(rawBg); st.bg = bg && !isWhitish(bg) ? bg : ''; }
     return st;
   }
   function sanitizeRich(html) {
     const t = document.createElement('template'); t.innerHTML = String(html || '');
-    let out = '';
-    const lineBreak = () => { if (out && !out.endsWith('<br>')) out += '<br>'; };
-    const walk = (node) => {
+    const segs = []; // { st, text } or { br: true }
+    const lineBreak = () => { if (segs.length && !segs[segs.length - 1].br) segs.push({ br: true }); };
+    const walk = (node, ctx) => {
       node.childNodes.forEach(n => {
-        if (n.nodeType === 3) { out += esc(n.nodeValue.replace(/ /g, ' ').replace(/[\r\n]+/g, ' ')); return; }
+        if (n.nodeType === 3) { const tx = n.nodeValue.replace(/ /g, ' ').replace(/[\r\n]+/g, ' '); if (tx) segs.push({ st: ctx, text: tx }); return; }
         if (n.nodeType !== 1) return;
         const tag = n.tagName;
-        if (tag === 'BR') { out += '<br>'; return; }
+        if (tag === 'BR') { segs.push({ br: true }); return; }
         if (/^(SCRIPT|STYLE|META|LINK|TITLE|HEAD|O:P|XML)$/.test(tag)) return;
         const block = RT_BLOCK.has(tag);
         if (block) lineBreak();
-        const st = styleOf(n);
-        let open = '', close = '';
-        if (st.b) { open += '<b>'; close = '</b>' + close; }
-        if (st.i) { open += '<i>'; close = '</i>' + close; }
-        if (st.u) { open += '<u>'; close = '</u>' + close; }
-        const css = []; if (st.color) css.push('color:' + st.color); if (st.bg) css.push('background-color:' + st.bg);
-        if (css.length) { open += `<span style="${css.join(';')}">`; close = '</span>' + close; }
-        out += open; walk(n); out += close;
+        walk(n, { ...ctx, ...styleOf(n) });
         if (block) lineBreak();
       });
     };
-    walk(t.content);
-    return out.replace(/^(<br>)+/, '').replace(/(<br>)+$/, '').replace(/<(b|i|u)><\/\1>/g, '');
+    walk(t.content, {});
+    const keyOf = (st) => [st.b ? 1 : 0, st.i ? 1 : 0, st.u ? 1 : 0, st.color || '', st.bg || ''].join('|');
+    const wrap = (st, inner) => {
+      let open = '', close = '';
+      if (st.b) { open += '<b>'; close = '</b>' + close; }
+      if (st.i) { open += '<i>'; close = '</i>' + close; }
+      if (st.u) { open += '<u>'; close = '</u>' + close; }
+      const css = []; if (st.color) css.push('color:' + st.color); if (st.bg) css.push('background-color:' + st.bg);
+      if (css.length) { open += `<span style="${css.join(';')}">`; close = '</span>' + close; }
+      return open + inner + close;
+    };
+    let out = '', cur = null, buf = '';
+    const flush = () => { if (cur && buf) out += wrap(cur, esc(buf)); cur = null; buf = ''; };
+    segs.forEach(g => {
+      if (g.br) { flush(); out += '<br>'; return; }
+      if (cur && keyOf(cur) === keyOf(g.st)) buf += g.text; else { flush(); cur = g.st; buf = g.text; }
+    });
+    flush();
+    return out.replace(/^(<br>)+/, '').replace(/(<br>)+$/, '');
   }
   const mdToRich = (md) => esc(String(md || '')).replace(/\*\*([\s\S]+?)\*\*/g, '<b>$1</b>').replace(/\r?\n/g, '<br>');
   function richToPlain(html) { const d = document.createElement('div'); d.innerHTML = String(html || '').replace(/<br\s*\/?>/gi, '\n'); return d.textContent || ''; }
@@ -1616,9 +1630,20 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
       discardUploads([...S.sessionUploads].filter(x => !kept.has(x)));
       S.sessionUploads = new Set();
       if (S.draftIsNew && S.prefs.project !== d.project && S.back && S.back.view !== 'report') { S.prefs.project = d.project; savePrefs(); }
-      toast(S.draftIsNew ? 'Item added' : 'Item saved');
+      const synced = await syncToReport(d);
+      toast(S.draftIsNew ? 'Item added' : synced ? 'Item saved on the Items page and in this report' : 'Item saved');
       goBack();
     } catch (e) { if (btn) { btn.disabled = false; btn.textContent = S.draftIsNew ? 'Add item' : 'Save changes'; } writeError(e); }
+  }
+  // An item opened from a report and saved: update that report's copy too, so the report matches the Items page.
+  // An earlier report takes only updates and photos dated up to its report date; the newest report takes everything.
+  async function syncToReport(d) {
+    const r = !S.draftIsNew && S.back && S.back.view === 'report' ? S.reports.find(x => x.id === S.back.reportId) : null;
+    if (!r || !r.content || !r.content.some(c => c.id === d.id)) return false;
+    const copy = snapItem({ id: d.id, ...itemBody(d) }), cut = r.reportDate || '';
+    if (cut && !isLatest(r)) { copy.updates = copy.updates.filter(u => !u.date || u.date <= cut); copy.photos = copy.photos.filter(p => !p.addedAt || photoDate(p) <= cut); }
+    try { await S.db.collection('reports').doc(r.id).update({ content: contentBody(r.content.map(c => c.id === d.id ? copy : c)) }); return true; }
+    catch (e) { writeError(e); return false; }
   }
   async function deleteItem() {
     const d = S.draft;
@@ -1943,7 +1968,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
       ${S.canWrite ? `<div class="rep-tools">
         <label for="rep-sort">Sort by <select class="input" id="rep-sort">${REPORT_SORTS.map(([k, l]) => `<option value="${k}" ${k === (r.sortMode || 'serial') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <button class="btn sm" data-action="add-items">+ Add items</button>
-        <span class="hint">Hover a row to move it up or down or remove it. Click a row to open the item on the Items page.</span>
+        <span class="hint">Hover a row to move it up or down or remove it. Click a row to edit the item; your changes save to the Items page and this report.</span>
       </div>` : ''}
       <div class="paper-wrap">${reportPaperHTML(r, shown)}</div>
       ${hidden.length ? `<div class="notice hidden-list"><span><b>Removed from this report:</b> ${hidden.map(h => `${esc(serialOf(h.item))} ${esc(h.item.title || '')}`).join(', ')}</span>${S.canWrite ? hidden.map(h => `<button class="btn sm" data-action="show-row" data-item="${esc(h.item.id)}">Restore ${esc(serialOf(h.item))}</button>`).join('') : ''}</div>` : ''}`;
