@@ -424,7 +424,9 @@ table.pp-table tr.pp-row:hover td { background: #f3f5fb; }
 .pp-top .l { font-weight: 700; } .pp-top .r { text-align: right; max-width: 45%; }
 .pp-head { text-decoration: underline; }
 .pp-crit, .pp-crit .rich { color: var(--pp-red); }
-.pp-upd { margin-top: 0; }
+.pp-upd { display: grid; grid-template-columns: 54pt minmax(0, 1fr); margin-top: 0; }
+.pp-upd .pp-ud { white-space: nowrap; }
+.pp-upd.latest, .pp-upd.latest .rich, .pp-upd.latest .rich * { font-weight: 700; }
 .pp-photos { display: flex; flex-wrap: wrap; gap: 6pt 8pt; margin-top: 4pt; align-items: flex-start; }
 .pp-ph { width: min-content; min-width: 1in; display: grid; gap: 1pt; font-size: 7pt; }
 /* Photo size: the shorter side is 1" (wide photos are 1" tall, tall photos are 1" wide). */
@@ -478,7 +480,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
       <span id="logo-slot"></span>
       <span class="div" aria-hidden="true"></span>
       <span class="lbl">Field Reports</span>
-      <span class="ver" title="App version">v2.8</span>
+      <span class="ver" title="App version">v2.9</span>
     </button>
     <span class="spacer"></span>
   </div>
@@ -1070,6 +1072,8 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
     };
   }
   // Serial number: a permanent ID per item (e.g. FR-001). The "#" column is just the row position.
+  // The latest update(s) of an item in a report: those on the most recent date (or the last one, if undated). Shown bold.
+  const latestUpdate = (ups) => { const l = ups[ups.length - 1]; return l ? (u => (l.date ? u.date === l.date : u === l)) : () => false; };
   const serialOf = (it) => it && it.num ? projCfg(it.project).serialPrefix + String(it.num).padStart(3, '0') : '';
   const nextNum = (project) => S.items.filter(i => i.project === project).reduce((m, i) => Math.max(m, i.num || 0), 0) + 1;
   const siteOf = (r) => r.visitDate || r.reportDate || '';
@@ -1851,7 +1855,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
             <td>${loc || who ? `<div class="pp-top"><span class="l">${esc(loc)}</span><span class="r">${esc(who)}</span></div>` : ''}
               ${it.title ? `<div class="pp-head">${esc(it.title)}</div>` : ''}
               ${it.desc ? `<div class="rich">${sanitizeRich(it.desc)}</div>` : ''}
-              ${row.updates.map(u => `<div class="rich pp-upd">${u.date ? esc(mdy(u.date)) + ': ' : ''}${sanitizeRich(u.text)}</div>`).join('')}
+              ${(() => { const isLatest = latestUpdate(row.updates); return row.updates.map(u => `<div class="pp-upd${isLatest(u) ? ' latest' : ''}"><span class="pp-ud">${u.date ? esc(mdy(u.date)) + ':' : ''}</span><div class="rich">${sanitizeRich(u.text)}</div></div>`).join(''); })()}
               ${row.photos.length ? `<div class="pp-photos">${row.photos.map(p => { if (p.kind === 'pdf') return `<div class="pp-ph"><a href="${blobUrl(p.id)}" target="_blank" rel="noopener" data-stop="1">PDF: ${esc(p.caption || p.name || 'Document')}</a></div>`; k++;
                 return `<div class="pp-ph">${p.caption ? `<span>${esc(p.caption)}</span>` : ''}<img src="${blobUrl(p.id)}" alt="${esc(p.caption || 'Photo')}" data-action="lightbox" data-lb="${esc(lbKey)}" data-k="${k}" style="cursor:zoom-in" onload="if(this.naturalHeight>this.naturalWidth)this.classList.add('pt')" onerror="this.style.visibility='hidden'">${p.addedAt ? `<span class="d">Uploaded ${esc(mdy(photoDate(p)))}</span>` : ''}</div>`; }).join('')}</div>` : ''}
             </td></tr>`;
@@ -2206,7 +2210,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
     const W = 612, H = 792, M = 72, TOP = 72, BOTTOM = H - 64;
     const INK = [0, 0, 0], RED = [204, 0, 0], GREY = [85, 85, 85];
     const COLS = [M, M + 22, M + 82, W - M]; // # | Status | Description
-    const PAD = 4, FS = 9, LH = 10.6, PH = 72, PH_MAXH = 288, PH_GAP = 8;
+    const PAD = 4, FS = 9, LH = 10.6, PH = 72, PH_MAXH = 288, PH_GAP = 8, UDW = 54;
     let y = TOP;
     const header = () => {
       doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...INK);
@@ -2314,10 +2318,11 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
       }
       if (it.title) wrapRuns(plain(it.title, { u: true }), cellW, FS).forEach(l => blocks.push({ kind: 'line', line: l, color: dc, h: LH }));
       if (it.lines && it.lines.some(l => l.length)) wrapRuns(it.lines, cellW, FS).forEach(l => blocks.push({ kind: 'line', line: l, color: dc, h: LH }));
+      // Dated updates: date column, then the text column; wrapped lines stay in the text column. Latest update in bold.
       (it.updates || []).forEach(u => {
-        const lines = (u.lines || [[]]).map(l => l.slice());
-        if (u.dateMDY) lines[0] = [{ t: u.dateMDY + ': ' }, ...(lines[0] || [])];
-        wrapRuns(lines, cellW, FS).forEach(l => blocks.push({ kind: 'line', line: l, color: dc, h: LH }));
+        const lines = (u.lines || [[]]).map(l => u.latest ? l.map(r => ({ ...r, b: true })) : l.slice());
+        const date = u.dateMDY ? wrapRuns(plain(u.dateMDY + ':', u.latest ? { b: true } : {}), UDW, FS)[0] : null;
+        wrapRuns(lines, cellW - UDW, FS).forEach((l, k) => blocks.push({ kind: 'line', line: l, dx: UDW, date: k === 0 ? date : null, color: dc, h: LH }));
       });
       const imgs = (it.photos || []).filter(p => p.data), docs = (it.photos || []).filter(p => !p.data);
       // Shorter side 1" (72pt): wide photos 1" tall, tall photos 1" wide. Rows wrap to the column width.
@@ -2345,7 +2350,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
       blocks.forEach(b => {
         if (y + b.h > BOTTOM) { frame(segTop, y + PAD); newPage(); segTop = y; y += PAD; }
         if (b.kind === 'top') { drawLine(b.l, cellX, y + 7.2, 8.5, INK); drawLine(b.r, cellX + b.lw + 8, y + 7.2, 8.5, INK, 'right', b.rw); y += b.h; }
-        else if (b.kind === 'line') { drawLine(b.line, cellX, y + 7.6, FS, b.color); y += b.h; }
+        else if (b.kind === 'line') { if (b.date) drawLine(b.date, cellX, y + 7.6, FS, b.color); drawLine(b.line, cellX + (b.dx || 0), y + 7.6, FS, b.color); y += b.h; }
         else if (b.kind === 'photos') {
           let x = cellX; const top = y + 3;
           b.row.forEach(p => {
@@ -2413,7 +2418,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
           if (im) photos.push({ caption: p.caption, dateText: p.addedAt ? 'Uploaded ' + mdy(photoDate(p)) : '', ...im });
         }
         R.items.push({ idx: R.items.length + 1, serial: serialOf(it), statusLabel: row.status === 'closed' ? 'Closed' : 'Open', critical: it.critical, loc: locationText(it), parties: partiesText(it), title: it.title,
-          lines: richToLines(it.desc), updates: row.updates.map(u => ({ dateMDY: u.date ? mdy(u.date) : '', lines: richToLines(u.text) })), photos });
+          lines: richToLines(it.desc), updates: (() => { const isLatest = latestUpdate(row.updates); return row.updates.map(u => ({ dateMDY: u.date ? mdy(u.date) : '', lines: richToLines(u.text), latest: isLatest(u) })); })(), photos });
       }
       $('#pg-t', o).textContent = 'Laying out pages…';
       const doc = buildFieldReportPdf(window.jspdf.jsPDF, R, { logo: await logoPng() });
