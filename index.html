@@ -426,6 +426,8 @@ table.pp-table tr.pp-row:hover td { background: #f3f5fb; }
 .pp-crit, .pp-crit .rich { color: var(--pp-red); }
 .pp-upd { display: grid; grid-template-columns: 54pt minmax(0, 1fr); margin-top: 0; }
 .pp-upd .pp-ud { white-space: nowrap; }
+/* An item with no updates yet (newly added): its description is bold. Once it has updates, the latest update is bold instead. */
+.pp-desc-new, .pp-desc-new * { font-weight: 700; }
 .pp-upd.latest, .pp-upd.latest .rich, .pp-upd.latest .rich * { font-weight: 700; }
 .pp-photos { display: flex; flex-wrap: wrap; gap: 6pt 8pt; margin-top: 4pt; align-items: flex-start; }
 .pp-ph { width: min-content; min-width: 1in; display: grid; gap: 1pt; font-size: 7pt; }
@@ -480,7 +482,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
       <span id="logo-slot"></span>
       <span class="div" aria-hidden="true"></span>
       <span class="lbl">Field Reports</span>
-      <span class="ver" title="App version">v2.9</span>
+      <span class="ver" title="App version">v2.11</span>
     </button>
     <span class="spacer"></span>
   </div>
@@ -1841,7 +1843,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
       <h2 class="pp-title">${esc(reportTitle(r))}</h2>
       <dl class="pp-kv"><dt>Project</dt><dd>${esc(r.project)}</dd><dt>Date</dt><dd>${esc(longDate(r.reportDate))}</dd><dt>Site Meeting</dt><dd>${esc(longDate(siteOf(r)))}</dd><dt>Revision</dt><dd>${esc(r.revision || 'n/a')}</dd></dl>
       <p class="pp-disc">${esc(DISCLAIMER)}</p>
-      <div class="pp-legend"><p>Items requiring correction/action in the field are in <b>bold</b>.</p><p>Critical items are in <span class="pp-red">red</span>.</p><p>Items from previous Field Reports marked CLOSED are removed from subsequent Field Reports.</p></div>
+      <div class="pp-legend"><p>New items and updates to previous items in <b>bold</b>.</p><p>Critical items are in <span class="pp-red">red</span>.</p><p>Items from previous Field Reports marked CLOSED are removed from subsequent Field Reports.</p></div>
       ${notesBoxHTML(r)}
       <table class="pp-table"><colgroup><col style="width:22pt"><col style="width:60pt"><col></colgroup>
         <thead><tr><th style="text-align:center">#</th><th>Status</th><th>Date/Description/Photo</th></tr></thead>
@@ -1854,7 +1856,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
             <td class="c-s">${row.status === 'closed' ? 'CLOSED' : 'OPEN'}</td>
             <td>${loc || who ? `<div class="pp-top"><span class="l">${esc(loc)}</span><span class="r">${esc(who)}</span></div>` : ''}
               ${it.title ? `<div class="pp-head">${esc(it.title)}</div>` : ''}
-              ${it.desc ? `<div class="rich">${sanitizeRich(it.desc)}</div>` : ''}
+              ${it.desc ? `<div class="rich${row.updates.length ? '' : ' pp-desc-new'}">${sanitizeRich(it.desc)}</div>` : ''}
               ${(() => { const isLatest = latestUpdate(row.updates); return row.updates.map(u => `<div class="pp-upd${isLatest(u) ? ' latest' : ''}"><span class="pp-ud">${u.date ? esc(mdy(u.date)) + ':' : ''}</span><div class="rich">${sanitizeRich(u.text)}</div></div>`).join(''); })()}
               ${row.photos.length ? `<div class="pp-photos">${row.photos.map(p => { if (p.kind === 'pdf') return `<div class="pp-ph"><a href="${blobUrl(p.id)}" target="_blank" rel="noopener" data-stop="1">PDF: ${esc(p.caption || p.name || 'Document')}</a></div>`; k++;
                 return `<div class="pp-ph">${p.caption ? `<span>${esc(p.caption)}</span>` : ''}<img src="${blobUrl(p.id)}" alt="${esc(p.caption || 'Photo')}" data-action="lightbox" data-lb="${esc(lbKey)}" data-k="${k}" style="cursor:zoom-in" onload="if(this.naturalHeight>this.naturalWidth)this.classList.add('pt')" onerror="this.style.visibility='hidden'">${p.addedAt ? `<span class="d">Uploaded ${esc(mdy(photoDate(p)))}</span>` : ''}</div>`; }).join('')}</div>` : ''}
@@ -2276,7 +2278,7 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
     paragraph(plain(R.disclaimer), { lh: 10 });
     y += 10;
     doc.setDrawColor(...INK); doc.setLineWidth(0.75); doc.line(M, y, W - M, y); y += 6;
-    paragraph([[{ t: 'Items requiring correction/action in the field are in ' }, { t: 'bold', b: true }, { t: '.' }]], { lh: 10 });
+    paragraph([[{ t: 'New items and updates to previous items in ' }, { t: 'bold', b: true }, { t: '.' }]], { lh: 10 });
     paragraph([[{ t: 'Critical items are in ' }, { t: 'red', b: true, color: RED }, { t: '.' }]], { lh: 10 });
     paragraph(plain('Items from previous Field Reports marked CLOSED are removed from subsequent Field Reports.'), { lh: 10 });
 
@@ -2317,7 +2319,9 @@ tr.pp-row:hover .pp-tools, .pp-tools:focus-within { visibility: visible; }
         for (let i = 0; i < n; i++) blocks.push({ kind: 'top', l: L[i] || [], r: Rr[i] || [], lw, rw, h: 10 });
       }
       if (it.title) wrapRuns(plain(it.title, { u: true }), cellW, FS).forEach(l => blocks.push({ kind: 'line', line: l, color: dc, h: LH }));
-      if (it.lines && it.lines.some(l => l.length)) wrapRuns(it.lines, cellW, FS).forEach(l => blocks.push({ kind: 'line', line: l, color: dc, h: LH }));
+      // No updates yet (newly added item): description in bold. Otherwise the latest update is bold (below).
+      const descLines = (it.updates || []).length ? it.lines : (it.lines || []).map(l => l.map(r => ({ ...r, b: true })));
+      if (descLines && descLines.some(l => l.length)) wrapRuns(descLines, cellW, FS).forEach(l => blocks.push({ kind: 'line', line: l, color: dc, h: LH }));
       // Dated updates: date column, then the text column; wrapped lines stay in the text column. Latest update in bold.
       (it.updates || []).forEach(u => {
         const lines = (u.lines || [[]]).map(l => u.latest ? l.map(r => ({ ...r, b: true })) : l.slice());
